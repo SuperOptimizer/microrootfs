@@ -4,7 +4,7 @@
 # (for `docker import`, or the `FROM scratch` Dockerfile written beside it). Nothing of a distribution is in it.
 # MCC's directory must hold the tools (rootfs/mkbox.sh: bin/, used here instead of the system's) and the x86-64
 # Linux C library (mklxlibc.sh MCC DIR x86_64). What it also holds goes in when it is there: the third-party
-# libraries (ARCH=x86_64 rootfs/mkulibs.sh: linux-x64/ext), the CUDA headers and run time (mkcuda.sh: cuda/include,
+# libraries (ARCH=x86_64 rootfs/mkulibs.sh: linux-x64/ext), the CUDA headers and run time (cuda/mkcuda.sh: cuda/include,
 # linux-x64/cuda/lib), ssh (rootfs/mkssh.sh: linux-x64/ssh).
 #
 #   /usr/mcc, /usr/mbox          the compiler (make, lex, yacc, linker, binutils) and the shell + tools
@@ -52,7 +52,7 @@ if [ ! -f $D/linux-x64/ssh/dropbearmulti ] && [ -n "$SSH" ]; then
     echo "mkhostfs: SSH=$SSH, and there is no ssh to put in: $D/linux-x64/ssh/dropbearmulti is not built (rootfs/mkssh.sh; it wants Dropbear's source unpacked under build/ext: README, \"ssh\")" >&2
     exit 1
 fi
-CC="$MCC --target=x86_64-linux-gnu -mno-glibc ${FPFLAGS--ffast-math}"   # (FPFLAGS: see mklxlibc.sh)
+CC="$MCC --target=x86_64-linux-gnu -mno-glibc ${FPFLAGS--ffast-math}"   # (FPFLAGS: see libc/mklxlibc.sh)
 LOADER=/usr/lib/ld-mcc-x86_64.so.1
 LINK=-static
 if [ -z "$STATIC" ]; then
@@ -75,10 +75,12 @@ $CC $LINK -o $R/usr/mbox $objs
 [ -n "$STATIC" ] || $CC -static -o $R/usr/bin/mbox.static $objs
 # dlcheck: what a driver's libraries import that the C library's dlopen has not (libc/linux/dlcheck.c)
 $CC $LINK -Ilibc/linux -o $R/usr/bin/dlcheck libc/linux/dlcheck.c
-# gpuinfo: what nvidia-smi says (the GPUs by the CUDA driver API, NVML's view), from a static program: nvidia-smi is a glibc
+# gpuinfo: the GPUs by the CUDA driver API, from a static program: nvidia-smi is a glibc
 # program and does not run here (libc/linux/gpuinfo.c)
 # (with this tree's revision in it: each image's gpuinfo is a different file, rootfs/tests/hostfs/gpukill.md)
 $CC $LINK -DGPUINFO_REV="\"$REV\"" -o $R/usr/bin/gpuinfo libc/linux/gpuinfo.c
+# mcuda-smi: memory, utilisation and processes per GPU on the driver's RM API (nvrm/smi.c): no NVML, no nvidia-smi
+$CC $LINK -o $R/usr/bin/mcuda-smi nvrm/smi.c
 
 # every tool by name. The applet list is the host mbox's: the same source.
 for a in $($D/mbox --list); do
@@ -99,7 +101,7 @@ done
 # --libs[-only-l|-only-L|-only-other], --static (the same: everything is static), --version.
 cat > $R/usr/bin/pkg-config <<'XEOF'
 #!/bin/sh
-# pkg-config for the libraries under ../linux-x64/ext beside this script (rootfs/mkhostfs.sh)
+# pkg-config for the libraries under ../linux-x64/ext beside this script (mkhostfs.sh)
 case $0 in */*) b=${0%/*};; *) b=/usr/bin;; esac
 X=$(cd "$b/../linux-x64/ext" 2>/dev/null && pwd) || X=/usr/linux-x64/ext
 lib() { case $1 in libcurl) echo curl;; libzstd) echo zstd;; zlib) echo z;; libcrypto|openssl) echo crypto;; libjpeg) echo jpeg;; liblz4) echo lz4;; libxxhash) echo xxhash;; *) echo ${1#lib};; esac; }
@@ -225,7 +227,7 @@ if [ -d $D/cuda/include ]; then
     mkdir -p $R/usr/cuda
     cp -R $D/cuda/include $R/usr/cuda/include
 fi
-# the CUDA run time (mkcuda.sh), as the libcudart.a that a Makefile written for NVIDIA's toolkit links
+# the CUDA run time (cuda/mkcuda.sh), as the libcudart.a that a Makefile written for NVIDIA's toolkit links
 if [ -f $D/linux-x64/cuda/lib/libmcuda.a ]; then
     mkdir -p $R/usr/cuda/lib64
     cp $D/linux-x64/cuda/lib/libcudart.a $D/linux-x64/cuda/lib/libcublasLt.a $D/linux-x64/cuda/lib/libstdc++.a $R/usr/cuda/lib64/
@@ -239,22 +241,22 @@ printf '/bin/sh\n%s\n' $LOGINSH | uniq > $R/etc/shells
 # what a login shell (an ssh session) reads: the container's own environment as its platform set it for process 1 (saved by
 # start-container into /etc/container.env: RunPod's RUNPOD_*, CUDA_VISIBLE_DEVICES, ...), then PATH, HOME, TERM, a prompt
 cat > $R/etc/profile <<'XEOF'
-# /etc/profile (rootfs/mkhostfs.sh): read by login shells
+# /etc/profile (mkhostfs.sh): read by login shells
 [ -r /etc/container.env ] && . /etc/container.env
 PATH=/usr/local/bin:/usr/bin; HOME=${HOME:-/root}; TERM=${TERM:-xterm}
 [ "$TERM" = dumb ] || [ -n "$PS1" ] || PS1='\u@\h:\w\$ '
 export PATH HOME TERM
 [ -n "$BASH_VERSION" ] && [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
 XEOF
-printf '# /etc/bash.bashrc (rootfs/mkhostfs.sh)\nPS1="\\u@\\h:\\w\\$ "\nHISTFILE=${HOME:-/root}/.bash_history\n' > $R/etc/bash.bashrc
+printf '# /etc/bash.bashrc (mkhostfs.sh)\nPS1="\\u@\\h:\\w\\$ "\nHISTFILE=${HOME:-/root}/.bash_history\n' > $R/etc/bash.bashrc
 # an interactive bash that is no login shell (RunPod's web terminal and its proxied ssh run /bin/bash) reads ~/.bashrc only
-printf '# ~/.bashrc (rootfs/mkhostfs.sh)\n[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n' > $R/root/.bashrc
+printf '# ~/.bashrc (mkhostfs.sh)\n[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n' > $R/root/.bashrc
 # start-container: the image's default command. With a terminal (docker run -it) it is a login shell. Without one (a pod on a
 # GPU cloud: RunPod, ...) it saves the environment the platform gave for login shells, starts ssh when a public key was given
 # (start-ssh: PUBLIC_KEY, SSH_PUBLIC_KEY or AUTHORIZED_KEYS) and stays up until the container is stopped.
 cat > $R/usr/bin/start-container <<'XEOF'
 #!/bin/sh
-# start-container (rootfs/mkhostfs.sh): a login shell on a terminal; otherwise ssh (when a key is given) and stay up
+# start-container (mkhostfs.sh): a login shell on a terminal; otherwise ssh (when a key is given) and stay up
 if [ -t 0 ]; then exec $(awk -F: '$1 == "root" { print $7 }' /etc/passwd) -l; fi
 umask 022
 # the environment for ssh sessions, as shell assignments; never the keys themselves

@@ -32,7 +32,7 @@ REV=$(git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
 [ "$REV" = unknown ] || git diff --quiet HEAD 2>/dev/null || REV="$REV+"
 LC_ALL=C; export LC_ALL
 mkdir -p "$DEST/linux-x64/lib"
-$MCC --target=x86_64-linux-gnu -mno-glibc -static ${FPFLAGS--ffast-math} -o "$DEST/mcc" src/*.c   # (FPFLAGS: see mklxlibc.sh)
+$MCC --target=x86_64-linux-gnu -mno-glibc -static ${FPFLAGS--ffast-math} -o "$DEST/mcc" src/*.c   # (FPFLAGS: see libc/mklxlibc.sh)
 cp -R $D/linux-x64/include "$DEST/linux-x64/include"
 cp $D/linux-x64/lib/crt1.o $D/linux-x64/lib/libc.a $D/linux-x64/lib/libc.so "$DEST/linux-x64/lib/"
 ln -s libc.so "$DEST/linux-x64/lib/ld-mcc-x86_64.so.1"
@@ -55,6 +55,8 @@ if [ -f $D/linux-x64/cuda/lib/libmcuda.a ]; then
     cp $D/linux-x64/cuda/lib/libcudart.a $D/linux-x64/cuda/lib/libcublasLt.a $D/linux-x64/cuda/lib/libstdc++.a "$DEST/cuda/lib64/"
 fi
 echo "$REV" > "$DEST/VERSION"
+# the dependencies' pins (mkdeps.sh): caches key on them beside mcc's cksum (mkdeps.sh --hash of this copy)
+cp "$(dirname "$0")/deps.lock" "$DEST/deps.lock"
 # it works: a static program by default, a dynamic one when asked, each run
 T="$DEST/.check"; mkdir -p "$T"
 printf '#include <stdio.h>\nint main(void) { printf("%%d\\n", 6 * 7); return 0; }\n' > "$T/t.c"
@@ -66,4 +68,7 @@ if [ "$(uname -sm)" = "Linux x86_64" ]; then
     fi
 fi
 rm -f "$T/t.c" "$T/s" "$T/d"; rmdir "$T"
+# mcuda-smi: the GPUs' memory, utilisation and processes on the driver's RM API, no NVML or nvidia-smi (nvrm/smi.c;
+# nwc's scripts look for it beside mcc)
+"$DEST/mcc" -static -O2 -o "$DEST/mcuda-smi" "$(dirname "$0")/nvrm/smi.c" || { echo "mkinstall: mcuda-smi does not build" >&2; exit 1; }
 echo "mkinstall: $DEST (mcc $REV; $(wc -c < "$DEST/mcc") bytes)"

@@ -74,7 +74,7 @@ rm -rf $G/share/gitweb $G/share/perl5 $G/share/locale
 # (git's LESS=FRX is what that less takes: colours through, nothing paged that fits the screen).
 cat > $G/libexec/git-core/git-ssh <<'XEOF'
 #!/bin/sh
-# git-ssh: ssh as git calls it, without the `-o SendEnv=...` that Dropbear's client does not know (rootfs/mkgit.sh)
+# git-ssh: ssh as git calls it, without the `-o SendEnv=...` that Dropbear's client does not know (mkgit.sh)
 n=$#
 while [ $n -gt 0 ]; do
     a=$1; shift; n=$((n - 1))
